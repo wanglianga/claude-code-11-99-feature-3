@@ -14,6 +14,36 @@ const KEY = 'state';
 
 let dbPromise: Promise<IDBPDatabase> | null = null;
 
+/**
+ * 状态迁移：早期版本的 IndexedDB 单记录可能缺少关怀核查子域字段，
+ * 读取时补齐默认集合，避免旧缓存导致白屏。
+ */
+export function migrateState(raw: unknown): ShelterState {
+  const base = seedState();
+  if (!raw || typeof raw !== 'object') return base;
+  const r = raw as Partial<ShelterState>;
+  return {
+    ...base,
+    ...r,
+    rooms: r.rooms ?? base.rooms,
+    families: r.families ?? base.families,
+    people: r.people ?? base.people,
+    inspectors: r.inspectors ?? base.inspectors,
+    assignments: r.assignments ?? [],
+    promises: r.promises ?? [],
+    contactTasks: r.contactTasks ?? [],
+    careCases: r.careCases ?? [],
+    contactAttempts: r.contactAttempts ?? [],
+    searchTasks: r.searchTasks ?? [],
+    sightings: r.sightings ?? base.sightings,
+    receipts: r.receipts ?? [],
+    pending: r.pending ?? [],
+    commandLog: r.commandLog ?? [],
+    caseSeq: r.caseSeq ?? 0,
+    seqCounter: r.seqCounter ?? base.seqCounter,
+  };
+}
+
 function getDb(): Promise<IDBPDatabase> {
   if (!dbPromise) {
     dbPromise = openDB(DB_NAME, 1, {
@@ -31,8 +61,8 @@ export async function transact<T>(
   const db = await getDb();
   const tx = db.transaction(STORE, 'readwrite');
   const store = tx.objectStore(STORE);
-  const raw = (await store.get(KEY)) as ShelterState | undefined;
-  const result = fn(raw ?? seedState());
+  const raw = await store.get(KEY);
+  const result = fn(migrateState(raw));
   if (result.state) await store.put(result.state, KEY);
   await tx.done;
   return result.out;
@@ -40,6 +70,6 @@ export async function transact<T>(
 
 export async function readState(): Promise<ShelterState> {
   const db = await getDb();
-  const raw = (await db.get(STORE, KEY)) as ShelterState | undefined;
-  return raw ?? seedState();
+  const raw = await db.get(STORE, KEY);
+  return migrateState(raw);
 }
